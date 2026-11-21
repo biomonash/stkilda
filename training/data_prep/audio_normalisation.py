@@ -136,6 +136,14 @@ class AudioNorm:
         clipped_audio = audio_samples[clip_start_index: clip_start_index + window_sample_amount]
 
         return clipped_audio, self._sampling_rate
+    
+    def to_mono(self, audio: np.ndarray) -> np.ndarray:
+        if audio.ndim == 1:
+            return audio
+        if audio.ndim != 2:
+            raise ValueError(f"Expected 1-D or 2-D audio, got shape {audio.shape}")
+        channel_axis = 1 if audio.shape[1] <= 8 else 0
+        return audio.mean(axis=channel_axis)
 
 
 if __name__ == "__main__":
