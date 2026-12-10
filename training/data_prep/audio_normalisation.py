@@ -50,7 +50,7 @@ class AudioNorm:
                 "sr": shared_cfg["sr"],
                 "hop_size": audio_cfg["hop_size"],
                 "clip_pad_max_ratio": audio_cfg["clip_pad_max_ratio"],
-                "hihg_hz": spec_cfg["high_hz"],
+                "high_hz": spec_cfg["high_hz"],
             }
         except KeyError as e:
             raise ValueError(
