@@ -9,7 +9,7 @@ from typing import Optional, Tuple
 ## REMARK: THIS FILE IS USED FOR TRAINING ONLY. HENCE, WE CAN USE TENSORFLOW.IO FOR AUDIO PROCESSING IF NEEDED
 
 class AudioNorm:
-    def __init__(self, window_size: float, sr: int, hop_size: float, clip_pad_max_ratio: float):
+    def __init__(self, window_size: float, sr: int, hop_size: float, clip_pad_max_ratio: float, high_hz: float):
         """
         Constructor for the AudioNorm class. Initializes the window size, sampling rate, and hop size for audio normalization.
 
@@ -22,6 +22,7 @@ class AudioNorm:
         self._sampling_rate = sr
         self._hop_size = hop_size
         self._clip_pad_max_ratio = clip_pad_max_ratio
+        self._high_hz = high_hz
 
     @classmethod
     def from_config(cls, config_path: Optional[Path] = None) -> "AudioNorm":
@@ -43,11 +44,13 @@ class AudioNorm:
         try:
             shared_cfg = config["shared"]
             audio_cfg = config["audio_config"]
+            spec_cfg = config["spec_config"]
             merged_cfg = {
                 "window_size": shared_cfg["window_size"],
                 "sr": shared_cfg["sr"],
                 "hop_size": audio_cfg["hop_size"],
-                "clip_pad_max_ratio": audio_cfg["clip_pad_max_ratio"]
+                "clip_pad_max_ratio": audio_cfg["clip_pad_max_ratio"],
+                "high_hz": spec_cfg["high_hz"],
             }
         except KeyError as e:
             raise ValueError(
@@ -112,9 +115,17 @@ class AudioNorm:
             sample rate (int): The sample rate as set in config.yaml
         """
 
+        # Convert to float32 in [-1, 1]. This must come before to_mono, because averaging
+        # int16 channels gives float64 at the int16 scale, which to_float32 would no longer rescale
+        audio_samples = self.to_float32(audio_samples)
+
+        # Mix multi-channel audio down to a single channel
+        audio_samples = self.to_mono(audio_samples)
+
         # Check if audio has same sampling rate as in config.yaml file
         if orig_sr != self._sampling_rate:
             audio_samples = self.normalize_sampling_rate(audio_samples, orig_sr, self._sampling_rate)
+            audio_samples = audio_samples.astype(np.float32)
 
         # Calculate the number of samples in a window
         window_sample_amount = int(self._window_size * self._sampling_rate)
@@ -136,6 +147,21 @@ class AudioNorm:
         clipped_audio = audio_samples[clip_start_index: clip_start_index + window_sample_amount]
 
         return clipped_audio, self._sampling_rate
+    
+    def to_mono(self, audio: np.ndarray) -> np.ndarray:
+        if audio.ndim == 1:
+            return audio
+        if audio.ndim != 2:
+            raise ValueError(f"Expected 1-D or 2-D audio, got shape {audio.shape}")
+        channel_axis = 1 if audio.shape[1] <= 8 else 0
+        return audio.mean(axis=channel_axis)
+    
+    def to_float32(self, audio: np.ndarray) -> np.ndarray:
+        if audio.dtype == np.int16:
+            return audio.astype(np.float32) / 32768.0
+        if audio.dtype == np.int32:
+            return audio.astype(np.float32) / 2147483648.0
+        return audio.astype(np.float32)
 
 
 if __name__ == "__main__":

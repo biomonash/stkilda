@@ -1,5 +1,5 @@
 shared:
-  window_size: 3.0    # Duration of each bird call to be fed to CNN in seconds
+  window_size: 5.0    # Duration of each bird call to be fed to CNN in seconds
   sr: 24000           # Sample rate in Hz. How many audio samples are captured per second.
                       # Must match the sample rate you record/train at everywhere
 
@@ -35,6 +35,8 @@ audio_config:
                           # amount of silence that can be padded at the start
                           # and end of the call. This MUST be greater than 0.5
                           # because of random clipping logic
+  fix_int16_overflow: true  # Repair SongMeter overflow pops in 16-bit WAVs (utils/fix_clipping.py)
+
 spec_aug_config:
   time_mask_param: 10
   freq_mask_param: 4

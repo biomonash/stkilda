@@ -4,6 +4,7 @@ from glob import glob
 from pathlib import Path
 from utils.config_finder import find_config_path
 from typing import Optional, List, Tuple, Set
+from utils.fix_clipping import get_reconstruction
 import yaml
 import pandas as pd
 import librosa
@@ -30,7 +31,8 @@ class DataLoader:
         self,
         window_size: float = 3.0,
         clip_pad_max_ratio: float = 0.9,
-        target_sr: int = 24000
+        target_sr: int = 24000,
+        fix_overflow: bool = True
     ):
         """
         Constructor for DataLoader class. Used to clip annotated calls using selection tables and store in output directory.
@@ -39,10 +41,12 @@ class DataLoader:
             window_size (float): Duration of window 
             clip_pad_max_ratio (float): Ratio relative to window size of buffer to be used before and after each Penguin call
             target_sr (int): The sampling rate at which all audio should be
+            fix_overflow (bool): Whether to repair int16 overflow pops in 16-bit WAV recordings
         """
         self._window_size = window_size
         self._clip_pad_max_ratio = clip_pad_max_ratio
         self.target_sr = target_sr
+        self.fix_overflow = fix_overflow
 
 
     @classmethod
@@ -75,7 +79,8 @@ class DataLoader:
             merged_cfg = {
                 "window_size": shared_cfg["window_size"],
                 "clip_pad_max_ratio": audio_cfg["clip_pad_max_ratio"],
-                "target_sr": shared_cfg["sr"]
+                "target_sr": shared_cfg["sr"],
+                "fix_overflow": audio_cfg.get("fix_int16_overflow", True)
             }
 
         except KeyError as e:
@@ -214,15 +219,30 @@ class DataLoader:
                 continue
 
             # Obtain the total duration for the audio
-            audio_duration = librosa.get_duration(path=audio_path)
+                        # Read the file header to get its duration and sample format
+            info = sf.info(audio_path)
+            audio_duration = info.duration
 
-            # Load the audio samples and sampling rate for the audio clip
-            # Also, re-samples the sampling rat of audio clip to the value in config.yaml
-            audio_data, sr = librosa.load(
-                audio_path,
-                sr=self.target_sr,
-                duration=audio_duration
-            )
+            if self.fix_overflow and info.subtype == "PCM_16":
+                # Read raw int16 so the overflow pattern is still detectable
+                raw, native_sr = sf.read(audio_path, dtype="int16", always_2d=True)
+
+                # Repair overflow pops one channel at a time
+                original = raw.copy()
+                for ch in range(raw.shape[1]):
+                    raw[:, ch] = get_reconstruction(raw[:, ch])
+
+                n_changed = np.count_nonzero(raw != original)
+                if n_changed:
+                    print(f"Overflow fix changed {n_changed} samples in {base_name}")
+
+                # Convert to float in [-1, 1], mix to mono, then resample to the config rate
+                audio_data = raw.astype(np.float32).mean(axis=1) / 32768.0
+                if native_sr != self.target_sr:
+                    audio_data = librosa.resample(audio_data, orig_sr=native_sr, target_sr=self.target_sr)
+            else:
+                # MP3, FLAC, 24-bit or float files: no int16 overflow to repair
+                audio_data, _ = librosa.load(audio_path, sr=self.target_sr)
 
             # Loop through all selections in the selection table
             for idx, row in df_sel.iterrows():
